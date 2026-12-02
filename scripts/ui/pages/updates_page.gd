@@ -75,24 +75,15 @@ func refresh_all() -> void:
 	if _refreshing:
 		return
 	_refreshing = true
-	var total := 0
-	var errors := 0
-	var skipped := 0
 	var started := Time.get_ticks_msec()
 	var books := BookStatus.followed()
 	_checked = 0
 	_to_check = books.size()
 	header_changed.emit()
-	for b in books:
-		if Net.blocked_since(b.url, started):  # don't keep asking a site that's showing a bot check
-			skipped += 1
-		else:
-			var r: Dictionary = await Sources.refresh(b, true)
-			total += r.new
-			if r.error != "":
-				errors += 1
-		_checked += 1
-		_update_ring()
+	var counts: Dictionary = await Sources.refresh_books(books, func(_b, _r): _checked += 1; _update_ring())
+	var total := int(counts.new)
+	var errors := int(counts.errors)
+	var skipped := int(counts.skipped)
 	var found := "%d new chapter(s)" % total
 	if skipped:
 		found += " · %d skipped (bot check)" % skipped
