@@ -289,6 +289,67 @@ func refresh(book: Dictionary, background := false, full := false) -> Dictionary
 		func(): return await _refresh(p, book, background, full))
 
 
+## Splits `books` into one list per site, keyed by `site_of.call(book) -> String`
+## (Net.lane_key of the book's url when not given). Keeps the books' order within
+## each list, and the lists in the order their site first appears in `books`.
+## -> Array of Arrays of books.
+static func group_by_site(books: Array, site_of := Callable()) -> Array:
+	var by_key := {}  # Dictionaries keep insertion order, so groups come out in first-seen order.
+	for book in books:
+		var d: Dictionary = book
+		var key: String = str(site_of.call(book)) if site_of.is_valid() else Net.lane_key(str(d.get("url", "")))
+		if not by_key.has(key):
+			by_key[key] = []
+		(by_key[key] as Array).append(book)
+	return by_key.values()
+
+
+## Checks every book in `books` for new chapters as background work (Check for
+## updates). Each site's books are checked one after another, but different sites
+## are checked at the same time: Net already keeps each site to one request at a
+## time, so a slow site no longer holds up the others.
+## A book whose site showed a bot check after this call started is skipped
+## (Net.blocked_since), so a site that's blocking isn't asked again and again.
+## `on_book.call(book, result)` runs after each book, checked or skipped; a skipped
+## book's result is {"new": 0, "error": "", "skipped": true}.
+## `check.call(book) -> Dictionary {new, error}` does one book; it defaults to
+## refresh(book, true). Tests pass their own `check` and `site_of`.
+## Returns once every book is done: {"new": total new chapters, "errors": books
+## that failed, "skipped": books skipped for a bot check}.
+func refresh_books(books: Array, on_book := Callable(), check := Callable(), site_of := Callable()) -> Dictionary:
+	var started := Time.get_ticks_msec()
+	if books.is_empty():
+		return {"new": 0, "errors": 0, "skipped": 0}
+	var state := {"new": 0, "errors": 0, "skipped": 0, "running": 0}
+	var do_check: Callable = check if check.is_valid() else func(b): return await refresh(b, true)
+	for group in group_by_site(books, site_of):
+		state.running = int(state.running) + 1
+		_refresh_books_group(group, do_check, on_book, started, state)
+	while int(state.running) > 0:
+		await get_tree().process_frame
+	return {"new": state.new, "errors": state.errors, "skipped": state.skipped}
+
+
+## One site's share of refresh_books: its books in order, counting into `state`.
+## Started without await so every site runs at once; `running` is dropped at the
+## end so refresh_books knows when all groups are done.
+func _refresh_books_group(group: Array, check: Callable, on_book: Callable, started: int, state: Dictionary) -> void:
+	for book in group:
+		var d: Dictionary = book
+		var r: Dictionary
+		if Net.blocked_since(str(d.get("url", "")), started):
+			r = {"new": 0, "error": "", "skipped": true}
+			state.skipped = int(state.skipped) + 1
+		else:
+			r = await check.call(book)
+			state.new = int(state.new) + int(r.get("new", 0))
+			if str(r.get("error", "")) != "":
+				state.errors = int(state.errors) + 1
+		if on_book.is_valid():
+			on_book.call(book, r)
+	state.running = int(state.running) - 1
+
+
 ## True when the next update check must read the book's full chapter list: new
 ## books, books never fully checked, and books whose last full check is
 ## FULL_CHECK_DAYS old or more.

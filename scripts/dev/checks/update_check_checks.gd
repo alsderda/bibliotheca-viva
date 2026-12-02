@@ -39,6 +39,11 @@ func run(t: Node) -> void:
 	await _blocked(t)
 	await _malformed(t)
 	await _asked_full(t)
+	_group_by_site(t)
+	await _parallel_sites(t)
+	await _refresh_totals(t)
+	await _refresh_speed(t)
+	await _refresh_empty(t)
 
 
 func _ch(n: int) -> Dictionary:
@@ -320,3 +325,111 @@ func _asked_full(t: Node) -> void:
 	t.check("asked-for full check updates extra", b.get("extra", {}), {"status": "new"})
 	t.check("asked-for full check stamps last_full_check", b.get("last_full_check", 0) >= now, true)
 	Library.remove_book(b.id, false)
+
+
+## Books group by site in first-seen order.
+func _group_by_site(t: Node) -> void:
+	var books := [
+		{"id": "a1", "url": "https://a.example/1", "site": "a"},
+		{"id": "b1", "url": "https://b.example/1", "site": "b"},
+		{"id": "a2", "url": "https://a.example/2", "site": "a"},
+		{"id": "c1", "url": "https://c.example/1", "site": "c"},
+		{"id": "b2", "url": "https://b.example/2", "site": "b"},
+	]
+	var site_of := func(b): return b.site
+	var groups: Array = Sources.group_by_site(books, site_of)
+	var ids := []
+	for g in groups:
+		ids.append((g as Array).map(func(b): return b.id))
+	t.check("books group by site in order", ids, [["a1", "a2"], ["b1", "b2"], ["c1"]])
+	var empty: Array = Sources.group_by_site([], site_of)
+	t.check("no books means no groups", empty, [])
+
+
+## Sites run together but each site's books stay in order.
+func _parallel_sites(t: Node) -> void:
+	var books := [
+		{"id": "a1", "url": "https://a.example/1", "site": "a"},
+		{"id": "b1", "url": "https://b.example/1", "site": "b"},
+		{"id": "c1", "url": "https://c.example/1", "site": "c"},
+		{"id": "a2", "url": "https://a.example/2", "site": "a"},
+		{"id": "b2", "url": "https://b.example/2", "site": "b"},
+		{"id": "c2", "url": "https://c.example/2", "site": "c"},
+	]
+	var log := {"running": {}, "max_per_site": {}, "max_total": 0, "total": 0, "order": []}
+	var site_of := func(b): return b.site
+	var check := func(book):
+		var site := str(book.site)
+		var running: Dictionary = log["running"]
+		log["total"] = int(log["total"]) + 1
+		running[site] = int(running.get(site, 0)) + 1
+		var maxima: Dictionary = log["max_per_site"]
+		maxima[site] = maxi(int(maxima.get(site, 0)), int(running[site]))
+		log["max_total"] = maxi(int(log["max_total"]), int(log["total"]))
+		(log["order"] as Array).append(str(book.id))
+		await t.get_tree().create_timer(0.05).timeout
+		log["total"] = int(log["total"]) - 1
+		running[site] = int(running[site]) - 1
+		return {"new": 1, "error": ""}
+	var _r: Dictionary = await Sources.refresh_books(books, Callable(), check, site_of)
+	t.check("each site checks one book at a time", log["max_per_site"], {"a": 1, "b": 1, "c": 1})
+	t.check("all sites check at once", log["max_total"], 3)
+	var order: Array = log["order"]
+	t.check("site a keeps its order", order.filter(func(x): return str(x).begins_with("a")), ["a1", "a2"])
+	t.check("site b keeps its order", order.filter(func(x): return str(x).begins_with("b")), ["b1", "b2"])
+	t.check("site c keeps its order", order.filter(func(x): return str(x).begins_with("c")), ["c1", "c2"])
+
+
+## Totals add up and on_book sees each result.
+func _refresh_totals(t: Node) -> void:
+	var books := [
+		{"id": "e1", "url": "https://a.example/1", "site": "a"},
+		{"id": "e2", "url": "https://b.example/1", "site": "b"},
+		{"id": "e3", "url": "https://a.example/2", "site": "a"},
+	]
+	var seen := {"n": 0, "results": {}}
+	var site_of := func(b): return b.site
+	var check := func(book):
+		if str(book.id) == "e2":
+			return {"new": 0, "error": "down"}
+		return {"new": 2, "error": ""}
+	var on_book := func(book, result):
+		seen["n"] = int(seen["n"]) + 1
+		(seen["results"] as Dictionary)[str(book.id)] = result
+	var r: Dictionary = await Sources.refresh_books(books, on_book, check, site_of)
+	t.check("refresh sums new chapters", r.get("new", -1), 4)
+	t.check("refresh counts errors", r.get("errors", -1), 1)
+	t.check("refresh counts no skips", r.get("skipped", -1), 0)
+	t.check("on_book runs per book", seen["n"], 3)
+	t.check("on_book sees each result", seen["results"],
+		{"e1": {"new": 2, "error": ""}, "e2": {"new": 0, "error": "down"}, "e3": {"new": 2, "error": ""}})
+
+
+## Three sites finish together, not one after another.
+func _refresh_speed(t: Node) -> void:
+	var books := [
+		{"id": "a1", "url": "https://a.example/1", "site": "a"},
+		{"id": "a2", "url": "https://a.example/2", "site": "a"},
+		{"id": "b1", "url": "https://b.example/1", "site": "b"},
+		{"id": "b2", "url": "https://b.example/2", "site": "b"},
+		{"id": "c1", "url": "https://c.example/1", "site": "c"},
+		{"id": "c2", "url": "https://c.example/2", "site": "c"},
+	]
+	var site_of := func(b): return b.site
+	var check := func(_b):
+		await t.get_tree().create_timer(0.1).timeout
+		return {"new": 0, "error": ""}
+	var start := Time.get_ticks_msec()
+	var _r: Dictionary = await Sources.refresh_books(books, Callable(), check, site_of)
+	t.check("three sites finish together", Time.get_ticks_msec() - start < 450, true)
+
+
+## No books means no work.
+func _refresh_empty(t: Node) -> void:
+	var called := {"n": 0}
+	var check := func(_b):
+		called["n"] = int(called["n"]) + 1
+		return {"new": 1, "error": ""}
+	var r: Dictionary = await Sources.refresh_books([], Callable(), check, func(b): return b.site)
+	t.check("empty refresh reports zeros", [r.get("new", -1), r.get("errors", -1), r.get("skipped", -1)], [0, 0, 0])
+	t.check("empty refresh checks nothing", called["n"], 0)
