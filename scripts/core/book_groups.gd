@@ -25,15 +25,56 @@ static var _end_b_re: RegEx
 static var _dotted_re: RegEx
 
 
+## The Contents groups of a book, following its own volume settings (see Library
+## "volume_detect" and "volumes"): split(titles, fallback_size, detect, starts).
+static func for_book(book: Dictionary, fallback_size: int) -> Array:
+	var titles := PackedStringArray()
+	var chapters: Array = book.get("chapters", []) if book.get("chapters", []) is Array else []
+	for c in chapters:
+		titles.append(str(c.get("title", "")) if c is Dictionary else "")
+	var starts: Array = book.get("volumes", []) if book.get("volumes", []) is Array else []
+	return split(titles, fallback_size, bool(book.get("volume_detect", true)), starts)
+
+
 ## Splits a chapter list into groups for the Contents tab.
 ## `titles`: the chapter titles in order. `fallback_size`: chapters per group when no books are detected.
+## `detect`: false skips finding books in the titles, leaving fixed-size blocks.
+## `starts`: volumes the reader marked by hand, [{"chapter": int, "name": String}]; when any lies
+## inside the list they replace both detection and fixed-size blocks.
 ## Returns an Array of Dictionaries, in order, covering every index exactly once with no gaps:
 ##   {"label": String, "start": int, "end": int}   # start inclusive, end exclusive, 0-based chapter indices
+##   plus "manual": true on groups that begin at a hand-marked start
 ## Returns [] when the list should stay flat (empty, or short with no detected books).
-static func split(titles: PackedStringArray, fallback_size: int) -> Array:
+static func split(titles: PackedStringArray, fallback_size: int, detect := true, starts: Array = []) -> Array:
 	if titles.is_empty():
 		return []
 	var size := maxi(fallback_size, 1)
+	# Volumes the reader marked by hand replace both detection and fixed
+	# blocks. Out-of-range starts and repeats of a chapter are ignored.
+	var valid: Array = []
+	var seen_chapters := {}
+	for s in starts:
+		if not (s is Dictionary):
+			continue
+		var ch := int(s.get("chapter", -1))
+		if ch < 0 or ch >= titles.size() or seen_chapters.has(ch):
+			continue
+		seen_chapters[ch] = true
+		valid.append({"chapter": ch, "name": str(s.get("name", ""))})
+	if not valid.is_empty():
+		valid.sort_custom(func(x, y): return int(x.chapter) < int(y.chapter))
+		var hand: Array = []
+		if int(valid[0].chapter) > 0:
+			hand.append_array(_fallback_range(0, int(valid[0].chapter), size))
+		for k in valid.size():
+			var start := int(valid[k].chapter)
+			var end := int(valid[k + 1].chapter) if k + 1 < valid.size() else titles.size()
+			var named := str(valid[k].get("name", "")).strip_edges()
+			var label := named if named != "" else "Volume %d" % (k + 1)
+			hand.append({"label": label, "start": start, "end": end, "manual": true})
+		return hand
+	if not detect:
+		return _fallback(titles.size(), size)
 	# Dotted "<book>.<chapter>" numbering only counts when it repeats: a lone
 	# decimal chapter number is not a book.
 	var counts := {}

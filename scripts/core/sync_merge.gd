@@ -244,6 +244,42 @@ static func detail_fields(local: Dictionary, entry: Dictionary, entries := []) -
 	return fields
 
 
+## The reader's volume setup (see BookGroups.for_book): detection on or off and
+## the hand-marked volume starts. Like the statuses below, they can't follow
+## `modified`: every update check stamps that on each book it checks, which
+## would undo a volume change made on another device.
+## -> {volume_detect, volumes (mapped to the LOCAL chapter list by chapter id,
+## falling back to the clamped chapter, then sorted and unique), volumes_set},
+## or {} when this device's version is already the newest (ties stand).
+static func volume_fields(local: Dictionary, entries: Array, key_of: Callable) -> Dictionary:
+	var stamp := num(local.get("volumes_set", 0))
+	var best := {}
+	for e in entries:
+		if e is Dictionary and num(e.get("volumes_set", 0)) > num(best.get("volumes_set", stamp)):
+			best = e
+	if best.is_empty():
+		return {}
+	var chapters: Array = local.get("chapters", []) if local.get("chapters", []) is Array else []
+	var starts := []
+	if not chapters.is_empty():
+		var seen := {}
+		var list: Variant = best.get("volumes", [])
+		if list is Array:
+			for s in list:
+				if not (s is Dictionary):
+					continue
+				var ch := chapter_index_by_id(chapters, str(s.get("chapter_id", "")), key_of)
+				if ch < 0:
+					ch = clampi(to_int(s.get("chapter", 0)), 0, maxi(0, chapters.size() - 1))
+				if seen.has(ch):
+					continue
+				seen[ch] = true
+				starts.append({"chapter": ch, "name": str(s.get("name", ""))})
+		starts.sort_custom(func(x, y): return int(x.chapter) < int(y.chapter))
+	return {"volume_detect": bool(best.get("volume_detect", true)), "volumes": starts,
+		"volumes_set": num(best.get("volumes_set", 0))}
+
+
 ## The reader's own marks on a book, each stamped in status_set when changed.
 ## They can't follow `modified`: every update check stamps that on each book it
 ## checks, so a device that checked for updates after another archived a book

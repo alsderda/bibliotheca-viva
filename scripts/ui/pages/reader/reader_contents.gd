@@ -7,8 +7,17 @@ extends RefCounted
 var page: ReaderPage
 var view: Control
 var list: VBoxContainer
+var scroll: ScrollContainer
 var open_groups := {}  # start index -> true for each expanded group
 var _contents_book := ""  # book id open_groups belongs to
+
+## Menu item ids for the Volumes button menu and the volume right-click menus.
+const MENU_DETECT := 1
+const MENU_START_HERE := 2
+const MENU_REMOVE_ALL := 3
+const MENU_START := 11
+const MENU_RENAME := 12
+const MENU_REMOVE := 13
 
 
 func _init(p: ReaderPage) -> void:
@@ -17,7 +26,7 @@ func _init(p: ReaderPage) -> void:
 
 func build_view() -> void:
 	list = UI.vbox(2)
-	var scroll := UI.scroll(UI.margin(list, 0, 20, 0, 40))
+	scroll = UI.scroll(UI.margin(list, 0, 20, 0, 40))
 	view = UI.margin(scroll, 8 if page.compact else 24, 0, 8 if page.compact else 24, 0)
 	view.set_anchors_preset(Control.PRESET_FULL_RECT)
 	view.hide()
@@ -35,14 +44,15 @@ func build() -> void:
 		var check := UI.button("" if page.compact else "Check for new", "refresh", "", page._refresh_book)
 		check.tooltip_text = "Check for new chapters"
 		head.add_child(check)
+	var vols := UI.button("" if page.compact else "Volumes", "list", "", Callable())
+	vols.tooltip_text = "Volume options"
+	vols.pressed.connect(_show_volumes_menu.bind(vols))
+	head.add_child(vols)
 	list.add_child(UI.margin(head, 6 if page.compact else 12, 0, 6 if page.compact else 12, 12))
 	if page.book.get("id", "") != _contents_book:
 		_contents_book = page.book.get("id", "")
 		open_groups.clear()
-	var titles := PackedStringArray()
-	for ch in page.book.chapters:
-		titles.append(ch.title)
-	var groups := BookGroups.split(titles, int(Settings.get_value("contents_group_size")))
+	var groups := BookGroups.for_book(page.book, int(Settings.get_value("contents_group_size")))
 	if groups.is_empty():
 		for i in page.book.chapters.size():
 			list.add_child(_chapter_button(i))
@@ -82,7 +92,13 @@ func _chapter_button(i: int) -> Button:
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		b.tooltip_text = "Downloaded" if have else "Not downloaded yet"
 	b.pressed.connect(func(): page.go_to_chapter(i); page.main.pages.reader.select_tab(0); page.header_changed.emit())
+	b.gui_input.connect(_on_chapter_input.bind(i, b))
 	return b
+
+
+func _on_chapter_input(e: InputEvent, i: int, b: Button) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
+		_show_volume_menu(i, b.get_global_mouse_position())
 
 
 ## A Contents group header: the group's label and chapter count, with a chevron
@@ -108,7 +124,14 @@ func _group_header(g: Dictionary, box: VBoxContainer) -> Button:
 	b.text = "%s  ·  %d %s" % [g.label, n, "chapter" if n == 1 else "chapters"]
 	b.icon = Icons.get_icon("chev_down" if open_groups.has(start) else "chev_right", UiTheme.MUTED, 18)
 	b.pressed.connect(func(): _toggle_group(b, box, start, end))
+	if bool(g.get("manual", false)):
+		b.gui_input.connect(_on_header_input.bind(start, b))
 	return b
+
+
+func _on_header_input(e: InputEvent, start: int, b: Button) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
+		_show_volume_menu(start, b.get_global_mouse_position())
 
 
 ## Opens or closes a Contents group in place, so the list keeps its scroll position.
@@ -131,3 +154,116 @@ func _fill_group(box: VBoxContainer, start: int, end: int) -> void:
 		return
 	for i in range(start, end):
 		box.add_child(_chapter_button(i))
+
+
+## The header's Volumes menu: finding volumes in the chapter titles, starting
+## one at the current chapter, or clearing all hand-marked volumes.
+func _show_volumes_menu(btn: Button) -> void:
+	var menu := PopupMenu.new()
+	menu.add_check_item("Find volumes in chapter titles", MENU_DETECT)
+	menu.set_item_checked(menu.get_item_index(MENU_DETECT), bool(page.book.get("volume_detect", true)))
+	menu.add_item("Start a volume at chapter %d…" % (page.chapter + 1), MENU_START_HERE)
+	if not Array(page.book.get("volumes", [])).is_empty():
+		menu.add_separator()
+		menu.add_item("Remove all hand-made volumes…", MENU_REMOVE_ALL)
+	page.add_child(menu)
+	menu.id_pressed.connect(_on_volumes_menu)
+	menu.popup_hide.connect(menu.queue_free)
+	var r := btn.get_global_rect()
+	menu.position = Vector2i((r.position + Vector2(0, r.size.y + 4)) * page.get_window().content_scale_factor)
+	menu.popup()
+
+
+func _on_volumes_menu(id: int) -> void:
+	match id:
+		MENU_DETECT:
+			Library.set_volume_detect(page.book.get("id", ""), not bool(page.book.get("volume_detect", true)))
+			_after_volumes_changed()
+		MENU_START_HERE:
+			_ask_volume_name(page.chapter)
+		MENU_REMOVE_ALL:
+			ConfirmDialog.open(page.main, {
+				"title": "Remove all hand-made volumes?", "icon": "trash",
+				"text": "The chapters stay; only the volume starts you marked go away.",
+				"confirm": "Remove all", "confirm_icon": "trash", "danger": true,
+			}, _remove_all_volumes)
+
+
+## Right-click menu for a chapter row, or for a hand-made volume's header:
+## renames or removes the volume start there, or starts one.
+func _show_volume_menu(i: int, at: Vector2) -> void:
+	var menu := PopupMenu.new()
+	if _volume_start_at(i).is_empty():
+		menu.add_item("Start a volume here…", MENU_START)
+	else:
+		menu.add_item("Rename volume…", MENU_RENAME)
+		menu.add_item("Remove volume start", MENU_REMOVE)
+	page.add_child(menu)
+	menu.id_pressed.connect(_on_volume_menu.bind(i))
+	menu.popup_hide.connect(menu.queue_free)
+	menu.position = Vector2i(at * page.get_window().content_scale_factor)
+	menu.popup()
+
+
+func _on_volume_menu(id: int, i: int) -> void:
+	match id:
+		MENU_START, MENU_RENAME:
+			_ask_volume_name(i)
+		MENU_REMOVE:
+			var book_id: String = page.book.get("id", "")
+			Library.remove_volume_start(book_id, i)
+			_after_volumes_changed()
+			page.main.toast("Volume start removed.", "info")
+
+
+## Asks for a volume's name (empty means the automatic "Volume N" label), then
+## starts one at [param chapter] or renames the start already there.
+func _ask_volume_name(chapter: int) -> void:
+	var old := _volume_start_at(chapter)
+	var book_id: String = page.book.get("id", "")
+	ConfirmDialog.open(page.main, {
+		"title": "Rename volume" if not old.is_empty() else "Start a volume at chapter %d" % (chapter + 1),
+		"icon": "pencil" if not old.is_empty() else "list",
+		"text": "An empty name shows as “Volume N”.",
+		"input": str(old.get("name", "")), "input_hint": "Name (optional)",
+		"confirm": "Save" if not old.is_empty() else "Add volume", "confirm_icon": "check",
+	}, func(typed: String):
+		if page.book.get("id", "") != book_id:
+			return
+		Library.add_volume_start(book_id, chapter, typed)
+		_after_volumes_changed()
+		page.main.toast("Volume renamed." if not old.is_empty() else "Volume starts at chapter %d." % (chapter + 1), "ok"))
+
+
+func _remove_all_volumes() -> void:
+	var book_id: String = page.book.get("id", "")
+	for v in Array(page.book.get("volumes", [])).duplicate():
+		Library.remove_volume_start(book_id, int(v.get("chapter", -1)))
+	_after_volumes_changed()
+	page.main.toast("Hand-made volumes removed.", "info")
+
+
+## The hand-marked volume start at [param chapter], or {}.
+func _volume_start_at(chapter: int) -> Dictionary:
+	for v in page.book.get("volumes", []):
+		if v is Dictionary and int(v.get("chapter", -1)) == chapter:
+			return v
+	return {}
+
+
+## Refreshes the book and rebuilds the list in place, keeping its scroll
+## position; the group with the current chapter expands again by itself.
+## The reader doesn't rebuild Contents on book changes, so volume edits call
+## this themselves.
+func _after_volumes_changed() -> void:
+	var fresh := Library.get_book(page.book.get("id", ""))
+	if fresh.is_empty():
+		return
+	page.book = fresh
+	open_groups.clear()
+	var sv := 0
+	if scroll != null:
+		sv = scroll.scroll_vertical
+	build()
+	if scroll != null:
+		scroll.set_deferred("scroll_vertical", sv)
