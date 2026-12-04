@@ -5,6 +5,7 @@ func run(t: Node) -> void:
 	await t.get_tree().process_frame
 	var key_of := func(url: String) -> String: return url
 	_decisions(t, key_of)
+	_volumes(t, key_of)
 	_validation(t)
 	_plugin_complete(t)
 	_names(t)
@@ -105,6 +106,26 @@ func _decisions(t: Node, key_of: Callable) -> void:
 	t.check("older rules lose", SyncMerge.newest_rules(with_rules, 9.0), {})
 	var with_plugins := [{"plugins": {"p": {"v": "1.0", "t": 2.0}}}, {"plugins": {"p": {"v": "1.1", "t": 7.0}}}]
 	t.check("newest plugin record wins", SyncMerge.newest_plugin_records(with_plugins), {"p": {"v": "1.1", "t": 7.0}})
+
+
+## Volume setup merges by its own stamp, mapped to this device's chapter list.
+func _volumes(t: Node, key_of: Callable) -> void:
+	var chapters := [{"title": "A", "url": "u1"}, {"title": "B", "url": "u2"}, {"title": "C", "url": "u3"}]
+	var id2 := SyncMerge.chapter_id_of({"title": "B", "url": "u2"}, 1, key_of)
+	var local := {"volumes_set": 5.0, "volume_detect": false, "volumes": [{"chapter": 0, "name": "Old"}], "chapters": chapters}
+	t.check("older volumes lose", SyncMerge.volume_fields(local,
+		[{"volumes_set": 3.0, "volumes": [{"chapter": 2, "name": "Stale"}]}], key_of), {})
+	t.check("a tied stamp keeps this device", SyncMerge.volume_fields(local,
+		[{"volumes_set": 5.0, "volume_detect": true, "volumes": []}], key_of), {})
+	var won := SyncMerge.volume_fields(local,
+		[{"volumes_set": 9.0, "volume_detect": true, "volumes": [{"chapter": 0, "chapter_id": id2, "name": "New"}]}], key_of)
+	t.check("newer volumes win", [won.get("volume_detect"), won.get("volumes"), won.get("volumes_set")],
+		[true, [{"chapter": 1, "name": "New"}], 9.0])
+	var fell := SyncMerge.volume_fields({"volumes_set": 0.0, "chapters": chapters},
+		[{"volumes_set": 2.0, "volumes": [{"chapter": 9, "chapter_id": "???", "name": "End"}, {"chapter": 9, "name": "Dup"}]}], key_of)
+	t.check("unknown chapter id falls back to the chapter", fell.get("volumes"), [{"chapter": 2, "name": "End"}])
+	t.check("empty chapter list keeps no starts", SyncMerge.volume_fields({"volumes_set": 0.0, "chapters": []},
+		[{"volumes_set": 2.0, "volumes": [{"chapter": 0, "name": "Nowhere"}]}], key_of).get("volumes"), [])
 
 
 ## Malformed device docs are cut down without errors.

@@ -22,6 +22,9 @@ extends Node
 ##   favorite (true: also shown in the library's Favorites tab, see set_favorite),
 ##   status_set ({dropped, archived, favorite} -> unix time each was last changed; see _set_status),
 ##   bookmarks: [{id, chapter, paragraph, name, text, created, modified, deleted}] (see add_bookmark)
+##   volume_detect (false: the Contents tab never looks for volumes in the chapter titles, see set_volume_detect),
+##   volumes ([{chapter, name}]: volume starts the reader marked by hand, sorted by chapter, see add_volume_start),
+##   volumes_set (unix time of the last change to volume_detect or volumes; sync lets the newest one win)
 
 signal changed
 signal book_changed(id: String)
@@ -222,6 +225,63 @@ func _set_status(id: String, field: String, value: bool) -> void:
 	var stamps: Dictionary = (b.status_set as Dictionary).duplicate() if b.get("status_set") is Dictionary else {}
 	stamps[field] = Time.get_unix_time_from_system()
 	update_book(id, {field: value, "status_set": stamps})
+
+
+# --- volumes -----------------------------------------------------------------
+# How the Contents tab groups a book's chapters (see BookGroups.for_book). Each
+# change stamps volumes_set, which decides between devices in sync.
+
+## Turns finding volumes in the chapter titles on or off for one book.
+func set_volume_detect(id: String, on: bool) -> void:
+	var b := get_book(id)
+	if b.is_empty() or bool(b.get("volume_detect", true)) == on:
+		return
+	update_book(id, {"volume_detect": on, "volumes_set": Time.get_unix_time_from_system()})
+
+
+## Marks a chapter as the start of a volume; a start already there gets the new name.
+func add_volume_start(id: String, chapter: int, name: String) -> void:
+	var b := get_book(id)
+	if b.is_empty():
+		return
+	var cleaned := name.strip_edges()
+	var list: Array = []
+	if b.get("volumes") is Array:
+		for s in b.volumes:
+			if s is Dictionary:
+				list.append({"chapter": int(s.get("chapter", 0)), "name": str(s.get("name", ""))})
+	var changed := false
+	var found := false
+	for s in list:
+		if int(s.chapter) == chapter:
+			found = true
+			if str(s.name) != cleaned:
+				s.name = cleaned
+				changed = true
+			break
+	if not found:
+		list.append({"chapter": chapter, "name": cleaned})
+		changed = true
+	if not changed:
+		return
+	list.sort_custom(func(x, y): return int(x.chapter) < int(y.chapter))
+	update_book(id, {"volumes": list, "volumes_set": Time.get_unix_time_from_system()})
+
+
+func remove_volume_start(id: String, chapter: int) -> void:
+	var b := get_book(id)
+	if b.is_empty() or not (b.get("volumes") is Array):
+		return
+	var kept := []
+	var dropped := false
+	for s in b.volumes:
+		if s is Dictionary and int(s.get("chapter", 0)) == chapter:
+			dropped = true
+		else:
+			kept.append(s)
+	if not dropped:
+		return
+	update_book(id, {"volumes": kept, "volumes_set": Time.get_unix_time_from_system()})
 
 
 # --- bookmarks ---------------------------------------------------------------
@@ -456,6 +516,13 @@ func _apply_chapter_list(b: Dictionary, new_chapters: Array) -> void:
 	var mark_keys := []
 	for m in b.get("bookmarks", []):
 		mark_keys.append(chapter_key(b.chapters[m.chapter].url) if m.chapter < b.chapters.size() else "")
+	var vol_keys := []
+	var vol_names := []
+	if b.get("volumes") is Array:
+		for s in b.volumes:
+			var at := int(s.get("chapter", -1)) if s is Dictionary else -1
+			vol_keys.append(chapter_key(b.chapters[at].url) if at >= 0 and at < b.chapters.size() else "")
+			vol_names.append(str(s.get("name", "")) if s is Dictionary else "")
 	b.chapters = new_chapters
 	for i in new_chapters.size():
 		var key := chapter_key(new_chapters[i].url)
@@ -464,6 +531,19 @@ func _apply_chapter_list(b: Dictionary, new_chapters: Array) -> void:
 		for k in mark_keys.size():
 			if mark_keys[k] == key:
 				b.bookmarks[k].chapter = i
+	if b.has("volumes") or vol_keys.any(func(k): return k != ""):
+		var carried := []
+		var seen_vol := {}
+		for k in vol_keys.size():
+			if vol_keys[k] == "":
+				continue
+			for i in new_chapters.size():
+				if chapter_key(new_chapters[i].url) == vol_keys[k] and not seen_vol.has(i):
+					seen_vol[i] = true
+					carried.append({"chapter": i, "name": vol_names[k]})
+					break
+		carried.sort_custom(func(x, y): return int(x.chapter) < int(y.chapter))
+		b.volumes = carried
 	b.rss_only = false
 	b.modified = Time.get_unix_time_from_system()
 	b.text_stamp = b.modified

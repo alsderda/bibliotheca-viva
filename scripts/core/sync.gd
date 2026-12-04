@@ -732,7 +732,8 @@ func _create_book(key: String, e: Dictionary, entries: Array) -> Dictionary:
 		"total_words": SyncMerge.to_int(e.get("total_words", 0)),
 		"added": SyncMerge.num(e.get("added", 0)), "last_checked": SyncMerge.num(e.get("last_checked", 0)), "modified": SyncMerge.num(e.get("modified", 0)),
 		"last_full_check": SyncMerge.num(e.get("last_full_check", 0)), "possible_gap": bool(e.get("possible_gap", false)),
-	}.merged(SyncMerge.status_fields({}, entries)))
+	}.merged(SyncMerge.status_fields({}, entries)).merged(
+		SyncMerge.volume_fields({"chapters": chapters}, entries, Library.chapter_key)))
 
 
 func _update_book(local: Dictionary, e: Dictionary, entries: Array) -> void:
@@ -754,6 +755,9 @@ func _update_book(local: Dictionary, e: Dictionary, entries: Array) -> void:
 				merged[i].words = local.chapters[i].words
 		local.chapters = merged
 		list_changed = true
+	# Against the list the book ends up with: replace_chapters moved the local
+	# chapters above (the same Dictionary), so starts map to their new indexes.
+	fields.merge(SyncMerge.volume_fields(local, entries, Library.chapter_key), true)
 	if list_changed or fields.keys().any(func(f): return local.get(f) != fields[f]):
 		Library.update_book(local.id, fields)
 
@@ -855,6 +859,18 @@ func _book_file(b: Dictionary, flags: String) -> Dictionary:
 	}
 	if int(b.get("total_words", 0)) > 0:  # only when set, so other books' files stay the same
 		out.total_words = int(b.total_words)
+	if float(b.get("volumes_set", 0)) > 0:  # only once the reader changed them, likewise
+		out.volume_detect = bool(b.get("volume_detect", true))
+		var vchapters: Array = b.get("chapters", []) if b.get("chapters", []) is Array else []
+		var vlist: Array = b.get("volumes", []) if b.get("volumes", []) is Array else []
+		var starts := []
+		for s in vlist:
+			if s is Dictionary:
+				var c := SyncMerge.to_int(s.get("chapter", 0))
+				starts.append({"chapter": c, "name": str(s.get("name", "")),
+					"chapter_id": _chapter_id_of(vchapters[c], c) if c >= 0 and c < vchapters.size() and vchapters[c] is Dictionary else ""})
+		out.volumes = starts
+		out.volumes_set = float(b.volumes_set)
 	if b.has("dropped"):  # only once ever set, likewise
 		out.dropped = bool(b.dropped)
 	if b.has("archived"):

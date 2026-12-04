@@ -12,6 +12,7 @@ func run(t: Node) -> void:
 	_safefile(t)
 	_ids(t)
 	_replace(t)
+	_volumes(t)
 	_add_chapter(t)
 	_loader(t)
 	_rm(_scratch)
@@ -52,6 +53,40 @@ func _replace(t: Node) -> void:
 	t.check("no staging left behind", DirAccess.dir_exists_absolute(Library.book_dir(b.id) + "/staging"), false)
 	Library.remove_book(b.id, false)
 	_recover(t)
+
+
+## The volume setup: detection switch, hand-marked starts and carrying them over a replaced chapter list.
+func _volumes(t: Node) -> void:
+	var b := Library.add_book({"title": "Volume test", "kind": "web", "url": "https://example.com/vtest",
+		"chapters": [{"title": "A", "url": "https://example.com/v/a"}, {"title": "B", "url": "https://example.com/v/b"}, {"title": "C", "url": "https://example.com/v/c"}]})
+	t.check("volume detection on by default", Library.get_book(b.id).get("volume_detect", true), true)
+	Library.set_volume_detect(b.id, true)
+	t.check("setting detection to its value writes nothing", Library.get_book(b.id).has("volumes_set"), false)
+	Library.set_volume_detect(b.id, false)
+	t.check("detection turns off", Library.get_book(b.id).get("volume_detect"), false)
+	var stamped := float(Library.get_book(b.id).get("volumes_set", 0))
+	t.check("detection change is stamped", stamped > 0, true)
+	Library.set_volume_detect(b.id, false)
+	t.check("setting detection to its value stamps nothing new", float(Library.get_book(b.id).get("volumes_set", 0)), stamped)
+	Library.remove_volume_start(b.id, 1)
+	t.check("removing a missing start stamps nothing", float(Library.get_book(b.id).get("volumes_set", 0)), stamped)
+	Library.add_volume_start(b.id, 2, "Second")
+	Library.add_volume_start(b.id, 0, "First")
+	Library.add_volume_start(b.id, 2, "Renamed")
+	t.check("starts stay sorted with one per chapter", Library.get_book(b.id).get("volumes"),
+		[{"chapter": 0, "name": "First"}, {"chapter": 2, "name": "Renamed"}])
+	var renamed := float(Library.get_book(b.id).get("volumes_set", 0))
+	t.check("start changes restamp", renamed > stamped, true)
+	Library.add_volume_start(b.id, 2, "Renamed")
+	t.check("renaming to the same name stamps nothing", float(Library.get_book(b.id).get("volumes_set", 0)), renamed)
+	Library.remove_volume_start(b.id, 0)
+	t.check("start removed", Library.get_book(b.id).get("volumes"), [{"chapter": 2, "name": "Renamed"}])
+	Library.replace_chapters(b.id, [{"title": "B", "url": "https://example.com/v/b"},
+		{"title": "C", "url": "https://example.com/v/c"}, {"title": "D", "url": "https://example.com/v/d"}])
+	t.check("starts follow their chapters", Library.get_book(b.id).get("volumes"), [{"chapter": 1, "name": "Renamed"}])
+	Library.replace_chapters(b.id, [{"title": "D", "url": "https://example.com/v/d"}])
+	t.check("starts of gone chapters are dropped", Library.get_book(b.id).get("volumes"), [])
+	Library.remove_book(b.id, false)
 
 
 func _add_chapter(t: Node) -> void:

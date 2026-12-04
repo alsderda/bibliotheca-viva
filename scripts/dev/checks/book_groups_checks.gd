@@ -34,6 +34,8 @@ func run(t: Node) -> void:
 	_noise(t)
 	_lone_decimal(t)
 	_fallback_shapes(t)
+	_manual(t)
+	_for_book(t)
 	_scale(t)
 
 
@@ -314,6 +316,76 @@ func _fallback_shapes(t: Node) -> void:
 	got = BookGroups.split(trio, 0)
 	t.check("book groups size zero clamps to one", got, each)
 	t.check("book groups size zero cover", _covers(got, trio.size()), true)
+
+
+func _manual(t: Node) -> void:
+	var titles := _plain(12)
+	var got := BookGroups.split(titles, 5, false)
+	t.check("book groups detect off falls back", got, [
+		{"label": "Chapters 1–5", "start": 0, "end": 5},
+		{"label": "Chapters 6–10", "start": 5, "end": 10},
+		{"label": "Chapters 11–12", "start": 10, "end": 12},
+	])
+	t.check("book groups detect off cover", _covers(got, titles.size()), true)
+	t.check("book groups detect off short stays flat", BookGroups.split(_plain(3), 50, false), [])
+	var tagged := PackedStringArray([
+		"Book 1 | Dawn", "Book 1 | Dusk", "Book 2 | Storm", "Book 2 | Calm",
+	])
+	t.check("book groups detect off ignores titles", BookGroups.split(tagged, 50, false), [])
+	t.check("book groups detect on still finds books", BookGroups.split(tagged, 50), [
+		{"label": "Book 1", "start": 0, "end": 2},
+		{"label": "Book 2", "start": 2, "end": 4},
+	])
+	var plain := _plain(10)
+	got = BookGroups.split(plain, 3, true, [{"chapter": 0, "name": "First"}, {"chapter": 4, "name": ""}, {"chapter": 7, "name": "  Last  "}])
+	t.check("book groups manual starts", got, [
+		{"label": "First", "start": 0, "end": 4, "manual": true},
+		{"label": "Volume 2", "start": 4, "end": 7, "manual": true},
+		{"label": "Last", "start": 7, "end": 10, "manual": true},
+	])
+	t.check("book groups manual cover", _covers(got, plain.size()), true)
+	got = BookGroups.split(plain, 3, true, [{"chapter": 5, "name": "Second half"}])
+	t.check("book groups manual leading blocks", got, [
+		{"label": "Chapters 1–3", "start": 0, "end": 3},
+		{"label": "Chapters 4–5", "start": 3, "end": 5},
+		{"label": "Second half", "start": 5, "end": 10, "manual": true},
+	])
+	t.check("book groups manual leading cover", _covers(got, plain.size()), true)
+	t.check("book groups single manual start is one group", BookGroups.split(_plain(3), 50, true, [{"chapter": 0, "name": ""}]), [
+		{"label": "Volume 1", "start": 0, "end": 3, "manual": true},
+	])
+	got = BookGroups.split(plain, 3, true, [{"chapter": -1, "name": "No"}, {"chapter": 2, "name": "A"},
+		{"chapter": 2, "name": "B"}, {"chapter": 10, "name": "Past"}, {"chapter": 99, "name": "Far"}])
+	t.check("book groups out-of-range and repeated starts ignored", got, [
+		{"label": "Chapters 1–2", "start": 0, "end": 2},
+		{"label": "A", "start": 2, "end": 10, "manual": true},
+	])
+	t.check("book groups bad starts cover", _covers(got, plain.size()), true)
+	got = BookGroups.split(tagged, 50, true, [{"chapter": 1, "name": "Mine"}])
+	t.check("book groups manual beats detection", got, [
+		{"label": "Chapter 1", "start": 0, "end": 1},
+		{"label": "Mine", "start": 1, "end": 4, "manual": true},
+	])
+
+
+func _for_book(t: Node) -> void:
+	var book := {"chapters": [
+		{"title": "B1 Chapter 1: The Drop"}, {"title": "B1 Chapter 2: The Rise"},
+		{"title": "B2 Chapter 3: The Return"}, {"title": "B2 Chapter 4: The Fall"}]}
+	t.check("book groups for_book detects by default", BookGroups.for_book(book, 50), [
+		{"label": "Book 1", "start": 0, "end": 2},
+		{"label": "Book 2", "start": 2, "end": 4},
+	])
+	var off := book.duplicate(true)
+	off.volume_detect = false
+	t.check("book groups for_book detect off stays flat", BookGroups.for_book(off, 50), [])
+	var hand := book.duplicate(true)
+	hand.volumes = [{"chapter": 1, "name": "Middle"}]
+	hand.volumes_set = 7.0
+	t.check("book groups for_book reads starts", BookGroups.for_book(hand, 50), [
+		{"label": "Chapter 1", "start": 0, "end": 1},
+		{"label": "Middle", "start": 1, "end": 4, "manual": true},
+	])
 
 
 func _scale(t: Node) -> void:

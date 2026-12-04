@@ -214,6 +214,37 @@ func run(t: Node) -> void:
 			(headers[other] as Button).pressed.emit()
 			t.check("toggling again collapses the group", not box.visible, true)
 
+	# Per-book volume settings shape the Contents list through the same path:
+	# detect off falls back to fixed blocks, hand-marked starts replace detection.
+	var vsize := maxi(int(Settings.get_value("contents_group_size")), 1)
+	var vpage := ReaderPage.new()
+	t.add_child(vpage)
+	var vchapters := []
+	for i in vsize * 2 + 7:
+		vchapters.append({"title": "Chapter %d" % (i + 1)})
+	vpage.book = {"id": "volumes-check", "title": "Made-Up Serial", "author": "", "kind": "epub",
+		"chapters": vchapters, "progress": {"chapter": 0, "paragraph": 0}, "last_read": 1,
+		"volume_detect": false}
+	vpage.chapter = 0
+	vpage.contents.build()
+	var want := BookGroups.for_book(vpage.book, vsize)
+	t.check("volume detect off gives fixed blocks", want.size() == 3, true)
+	t.check("contents shows detect-off blocks", _contents_texts(vpage) == _group_texts(want), true)
+	vpage.book["volumes"] = [{"chapter": vsize + 2, "name": "The Middle"}, {"chapter": vsize * 2 + 2, "name": ""}]
+	vpage.contents.build()
+	want = BookGroups.for_book(vpage.book, vsize)
+	var names := want.map(func(g): return str(g.label))
+	t.check("hand-made volumes replace detection",
+		names.size() == 4 and names[2] == "The Middle" and names[3] == "Volume 2", true)
+	t.check("hand-made groups are marked",
+		want.size() == 4 and not bool(want[0].get("manual", false)) and bool(want[2].get("manual", false)) and bool(want[3].get("manual", false)), true)
+	t.check("contents shows hand-made volumes", _contents_texts(vpage) == _group_texts(want), true)
+	vpage.book["volume_detect"] = true
+	vpage.contents.build()
+	t.check("hand-made volumes win over detection",
+		_contents_texts(vpage) == _group_texts(BookGroups.for_book(vpage.book, vsize)), true)
+	vpage.queue_free()
+
 	# Touch selection bar: placement, actions and hiding.
 	var bar := SelectionBar.new()
 	t.add_child(bar)
@@ -252,6 +283,24 @@ func run(t: Node) -> void:
 	await t.get_tree().process_frame
 	await run_follow_checks(t)
 	await run_resilience_checks(t)
+
+
+## The Contents tab's group header texts, in order.
+static func _contents_texts(p: ReaderPage) -> Array:
+	var out := []
+	for c in p.contents.list.get_children():
+		if c is Button and (c as Button).has_meta("group_start"):
+			out.append((c as Button).text)
+	return out
+
+
+## The header texts the given groups would show in the Contents tab.
+static func _group_texts(groups: Array) -> Array:
+	var out := []
+	for g in groups:
+		var n := int(g.end) - int(g.start)
+		out.append("%s  ·  %d %s" % [str(g.label), n, "chapter" if n == 1 else "chapters"])
+	return out
 
 
 ## The overlay covers exactly its paragraph's lines in the main label.
