@@ -140,6 +140,7 @@ func _ready() -> void:
 	UpdateCheck.changed.connect(_nav.refresh_update)
 	Speech.state_changed.connect(func(_p): _refresh_listening())
 	Speech.paragraph_started.connect(func(_i): _refresh_listening())
+	Speech.notice.connect(func(m): toast(m, "warn"))
 	get_viewport().size_changed.connect(_on_resize)
 	if OS.has_feature("android"):
 		# The insets change without a resize when Android applies fullscreen
