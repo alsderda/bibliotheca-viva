@@ -31,6 +31,9 @@ signal sleep_changed
 signal chapter_changed(delta: int)
 ## The list returned by voices() changed (Windows: the SAPI5 voices arrived or went away).
 signal voices_changed
+## Something about reading aloud changed that the user should know, e.g. a voice
+## engine stopped working and another took over.
+signal notice(message: String)
 
 ## Sleep timer choices in minutes; -1 means "at the end of this chapter".
 const SLEEP_OPTIONS := [0, 5, 15, 30, 45, 60, 90, -1]
@@ -87,6 +90,8 @@ func _ready() -> void:
 		_linux.ended.connect(_on_ended)
 		_linux.resumed.connect(_on_linux_resumed)
 		_linux.failed.connect(_on_linux_failed)
+		_linux.rendering_lost.connect(func(why): notice.emit(
+			"RHVoice stopped working (%s). Reading aloud goes on through speech-dispatcher, at most 2x speed, until you start reading again." % why))
 	if Engine.has_singleton("BibliothecaVivaSpeech"):
 		_droid = Engine.get_singleton("BibliothecaVivaSpeech")
 		_droid.connect("chunk_started", _on_droid_chunk)
@@ -166,6 +171,8 @@ func open_system_settings() -> bool:
 func play(paras: Array, start := 0, who := "reader", title := "", subtitle := "") -> void:
 	var was_playing := playing
 	_halt()
+	if _linux:
+		_linux.retry_rendering()
 	source_owner = who
 	items = _normalize(paras)
 	if items.is_empty():
@@ -274,6 +281,8 @@ func skip_sentence(delta: int) -> void:
 func preview(text: String) -> void:
 	stop()
 	source_owner = ""
+	if _linux:
+		_linux.retry_rendering()
 	if is_supported() and text.strip_edges() != "":
 		if _win:
 			_win.speak(text, voice_id(), int(Settings.get_value("tts_volume")),

@@ -300,6 +300,10 @@ func _finish_and_quit() -> void:
 	_closing = true
 	if _dirty or running:
 		AppLog.info("close", "syncing changes first (waits at most %d s)" % CLOSE_WAIT)
+		# The final sync takes seconds, so get the window out of the way meanwhile. Godot
+		# can't hide its main window; minimizing is the closest it allows.
+		if not OS.has_feature("mobile"):
+			get_window().mode = Window.MODE_MINIMIZED
 		get_tree().create_timer(CLOSE_WAIT).timeout.connect(func():
 			AppLog.info("close", "sync took too long, quitting anyway")
 			get_tree().quit())

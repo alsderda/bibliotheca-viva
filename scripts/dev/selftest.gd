@@ -801,6 +801,9 @@ func _pacing() -> void:
 				await Speech.reached_end
 				took[rate] = Time.get_ticks_msec() - t1
 			Settings.set_value("tts_rate", 1.0)
+			# RHVoice renders nothing for letters it can't pronounce; that must not count as a failure
+			Speech.play([{"text": "\U01D4BB\U01D45F\U00212F\U00212F", "kind": "p"}, {"text": "Done.", "kind": "p"}], 0)
+			await Speech.reached_end
 			check("linux rendering still in use", Speech._linux != null and Speech._linux.renders(Speech.voice_id()), true)
 			var ratio: float = float(took[2.0]) / float(took[3.0])
 			check("linux 3x is 1.5 times as fast as 2x (%d ms, %d ms)" % [took[2.0], took[3.0]], ratio > 1.35 and ratio < 1.65, true)

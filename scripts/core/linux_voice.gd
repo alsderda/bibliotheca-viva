@@ -18,12 +18,16 @@ extends Node
 ## RHVoice can't speak faster than 2x (speech-dispatcher's fastest rate is that same
 ## 2x), so the rest of a higher speed is made up by time-stretching the clip (WSOLA,
 ## keeps the pitch). The next clip is rendered while the current one plays, and
-## pausing is a real pause. If rendering fails, these voices go through spd-say too.
+## pausing is a real pause. A clip that fails to render is spoken by spd-say instead;
+## only after several failures in a row do these voices go through spd-say, until
+## retry_rendering() (reading starts again) gives RHVoice another chance.
 
 signal ended(id: int)
 signal failed  # spd-say is unusable; the caller should fall back to DisplayServer TTS
 ## resume() restarted the utterance at this character offset of its text.
 signal resumed(id: int, offset: int)
+## Rendering RHVoice voices failed repeatedly; they are spoken by spd-say until retry_rendering().
+signal rendering_lost(why: String)
 
 const APP_NAME := "bibliotheca-viva"
 ## speech-dispatcher applies a cancel a moment after confirming it, and a message that
@@ -35,6 +39,7 @@ const RH_MIN_RATE := 0.5
 const RH_MAX_RATE := 2.0
 ## Starting guess of characters spoken per second at 1x, for the resume offset.
 const EST_CPS := 14.0
+const MAX_RENDER_FAILURES := 3
 
 var _pid := -1
 var _id := -1
@@ -50,6 +55,7 @@ var _cancelled_at := -AFTER_CANCEL_MS
 var _launch_pending := false
 
 var _rh_checked := false
+var _rh_lost := false   # rendering was given up after repeated failures
 var _rh_voices := {}    # names of the voices RHVoice-test can render
 var _dir := ""
 var _next_req := 1
@@ -61,6 +67,7 @@ var _want_key := ""     # clip to play as soon as it is rendered
 var _want_id := -1
 var _want: Array = []   # speak() arguments of that clip, to redo it with spd-say if rendering fails
 var _playing_id := -1
+var _render_failures := 0  # consecutive failed renders, reset by one good clip
 var _player: AudioStreamPlayer
 
 
@@ -95,12 +102,20 @@ func renders(voice: String) -> bool:
 	return _rh_voices.has(voice)
 
 
+## Use RHVoice-test again after rendering was given up, e.g. when reading starts again.
+func retry_rendering() -> void:
+	if _rh_lost:
+		_rh_lost = false
+		_rh_checked = false
+		_render_failures = 0
+
+
 ## Start rendering `text` so a later speak() of the same text plays at once.
 ## Does nothing for voices that are spoken by spd-say.
 func prefetch(text: String, voice: String, rate: float, pitch: float) -> void:
 	if not renders(voice):
 		return
-	var key := "%s|%s|%s|%s" % [voice, rate, pitch, text]
+	var key := _key(text, voice, rate, pitch)
 	if _clips.has(key):
 		return
 	var req := _next_req
@@ -109,7 +124,7 @@ func prefetch(text: String, voice: String, rate: float, pitch: float) -> void:
 	var wav := _dir.path_join("%d.wav" % req)
 	var fa := FileAccess.open(txt, FileAccess.WRITE)
 	if fa == null:
-		_render_failed("cannot write " + txt)
+		_render_failed("cannot write " + txt, key)
 		return
 	fa.store_string(text)
 	fa.close()
@@ -119,7 +134,7 @@ func prefetch(text: String, voice: String, rate: float, pitch: float) -> void:
 		"-t", str(roundi(clampf(pitch, 0.5, 2.0) * 100.0)),
 		"-i", txt, "-o", wav])
 	if pid <= 0:
-		_render_failed("could not start " + RH_TOOL)
+		_render_failed("could not start " + RH_TOOL, key)
 		return
 	_clips[key] = null
 	_order.append(key)
@@ -137,13 +152,20 @@ func speak(text: String, voice: String, volume: int, rate: float, pitch: float, 
 	stop()
 	if renders(voice):
 		_player.volume_db = linear_to_db(clampf(volume / 100.0, 0.0001, 1.0))
-		prefetch(text, voice, rate, pitch)
-		if renders(voice):  # still true unless starting the render just failed
-			_want_key = "%s|%s|%s|%s" % [voice, rate, pitch, text]
-			_want_id = id
-			_want = [text, voice, volume, rate, pitch, id]
-			_play_if_ready()
-			return
+		_want_key = _key(text, voice, rate, pitch)
+		_want_id = id
+		_want = [text, voice, volume, rate, pitch, id]
+		prefetch(text, voice, rate, pitch)  # on failure, _render_failed() speaks it with spd-say
+		_play_if_ready()
+		return
+	_say(text, voice, volume, rate, pitch, id)
+
+
+func _key(text: String, voice: String, rate: float, pitch: float) -> String:
+	return "%s|%s|%s|%s" % [voice, rate, pitch, text]
+
+
+func _say(text: String, voice: String, volume: int, rate: float, pitch: float, id: int) -> void:
 	# The same mappings Godot uses for speech-dispatcher (platform/linuxbsd/tts_linux.cpp).
 	var spd_rate := 0.0
 	if rate > 1.0:
@@ -378,9 +400,18 @@ func _check_jobs() -> void:
 		_jobs.erase(job)
 		var code := OS.get_process_exit_code(job.pid)
 		DirAccess.remove_absolute(job.txt)
+		if code == 0 and not FileAccess.file_exists(job.wav):
+			# RHVoice writes no file at all for text it has nothing to say for, such as
+			# "***" or letters it can't pronounce (e.g. Unicode math-script watermarks).
+			if _clips.has(job.key):
+				_clips[job.key] = _silence()
+			_play_if_ready()
+			continue
 		if code != 0 or not FileAccess.file_exists(job.wav):
-			_render_failed("%s exited with code %d" % [RH_TOOL, code])
-			return
+			_render_failed("%s exited with code %d" % [RH_TOOL, code], job.key)
+			if _rh_voices.is_empty():
+				return
+			continue
 		var task := WorkerThreadPool.add_task(_load_clip.bind(job.key, job.wav, job.extra))
 		_tasks[task] = true
 
@@ -400,8 +431,9 @@ func _clip_loaded(key: String, clip: AudioStreamWAV) -> void:
 			WorkerThreadPool.wait_for_task_completion(task)  # frees the finished task
 			_tasks.erase(task)
 	if clip == null:
-		_render_failed("bad audio from " + RH_TOOL)
+		_render_failed("bad audio from " + RH_TOOL, key)
 		return
+	_render_failures = 0
 	if _clips.has(key):
 		_clips[key] = clip
 	_play_if_ready()
@@ -434,21 +466,47 @@ func _drop_jobs() -> void:
 	_jobs.clear()
 
 
-## Rendering doesn't work: speak RHVoice voices through spd-say like the others from
-## now on, starting with the utterance that is waiting for its clip.
-func _render_failed(why: String) -> void:
-	push_warning("LinuxVoice: no rendering, " + why)
-	AppLog.info("tts", "LinuxVoice stopped rendering: " + why)
-	_rh_voices.clear()
-	_drop_jobs()
-	_clips.clear()
-	_order.clear()
+## A short silent clip for text that has nothing to say, so it ends like any other.
+static func _silence() -> AudioStreamWAV:
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = 24000
+	var data := PackedByteArray()
+	data.resize(480)  # 10 ms
+	data.fill(0)
+	clip.data = data
+	return clip
+
+
+## The clip for `key` couldn't be rendered: speak it with spd-say if it is the one
+## waiting to play. After several failures in a row, stop rendering altogether and
+## speak RHVoice voices through spd-say like the others.
+func _render_failed(why: String, key: String) -> void:
+	_clips.erase(key)
+	_order.erase(key)
+	_render_failures += 1
+	if _render_failures >= MAX_RENDER_FAILURES:
+		push_warning("LinuxVoice: no rendering, " + why)
+		AppLog.info("tts", "LinuxVoice stopped rendering after %d failures: %s" % [_render_failures, why])
+		_rh_voices.clear()
+		_rh_lost = true
+		_drop_jobs()
+		_clips.clear()
+		_order.clear()
+		rendering_lost.emit(why)
+	else:
+		AppLog.info("tts", "LinuxVoice: one clip failed, spoken by spd-say instead: " + why)
+	if key != _want_key or _want.is_empty():
+		return
 	var redo := _want
-	if not redo.is_empty():
-		var was_paused := _paused
-		speak(redo[0], redo[1], redo[2], redo[3], redo[4], redo[5])
-		if was_paused:
-			pause()
+	var was_paused := _paused
+	_want_key = ""
+	_want_id = -1
+	_want = []
+	_paused = false
+	_say(redo[0], redo[1], redo[2], redo[3], redo[4], redo[5])
+	if was_paused:
+		pause()
 
 
 func _fail(why: String) -> void:
