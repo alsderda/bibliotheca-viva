@@ -7,21 +7,17 @@ func build() -> void:
 	if not Speech.is_supported():
 		_section("Text-to-speech", [UI.label("This platform doesn't expose system voices to Godot. On Linux install speech-dispatcher; on the web use a browser with the Web Speech API.", "Muted", true)])
 		return
-	var pick := OptionButton.new()
-	pick.custom_minimum_size.x = 260 if not page.compact else 0
+	var pick := Picker.new()
+	pick.width_range = Vector2(0, 0) if page.compact else Vector2(260, 260)
 	pick.focus_mode = Control.FOCUS_NONE
-	pick.fit_to_longest_item = false
-	pick.clip_text = page.compact
-	pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var current := Speech.voice_id()
 	var voices := Speech.voices()
 	voices.sort_custom(func(a, b): return (a.language.begins_with("en") and not b.language.begins_with("en")) or (a.language.begins_with("en") == b.language.begins_with("en") and a.name < b.name))
 	for i in voices.size():
 		pick.add_item("%s  (%s)" % [voices[i].name, voices[i].language])
-		pick.set_item_metadata(i, voices[i].id)
 		if voices[i].id == current:
 			pick.select(i)
-	pick.item_selected.connect(func(i): Settings.set_value("tts_voice", pick.get_item_metadata(i)))
+	pick.item_selected.connect(func(i): Settings.set_value("tts_voice", voices[i].id))
 	var voice_row := _row("Voice", "%d system voices available. Install more in your OS settings." % voices.size(), pick)
 	if Speech.uses_system_voice():
 		voice_row = _row("Voice", "Uses the engine and voice chosen in Android's text-to-speech settings. After switching engines, restart the app.",

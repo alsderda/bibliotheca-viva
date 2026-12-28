@@ -16,7 +16,7 @@ var _regex: CheckBox
 var _case: CheckBox
 var _word: CheckBox
 var _scope_buttons := {}
-var _book_pick: OptionButton
+var _book_pick: Picker
 var _book_ids: Array = []
 var _sample: TextEdit
 var _out_display: Label
@@ -83,7 +83,7 @@ func _build(sample: String) -> void:
 		scopes.add_child(b)
 		_scope_buttons[s[0]] = b
 	scopes.add_child(UI.spacer())
-	_book_pick = OptionButton.new()
+	_book_pick = Picker.new()
 	_book_pick.focus_mode = Control.FOCUS_NONE
 	_book_pick.add_item("All books")
 	_book_ids = [""]
@@ -92,7 +92,7 @@ func _build(sample: String) -> void:
 		_book_ids.append(b.id)
 	var sel := _book_ids.find(rule.book if not is_new else (rule.book if rule.book != "" else book_id))
 	_book_pick.select(max(0, sel))
-	_book_pick.custom_minimum_size.x = 200
+	_book_pick.width_range.x = 200
 	scopes.add_child(_book_pick)
 	col.add_child(scopes)
 
@@ -169,7 +169,7 @@ func _sync() -> void:
 	rule.ignore_case = _case.button_pressed
 	rule.whole_word = _word.button_pressed
 	rule.name = _name.text.strip_edges() if _name else rule.name
-	rule.book = _book_ids[_book_pick.selected] if _book_pick else rule.book
+	rule.book = _book_ids[_book_pick.get_selected()] if _book_pick else rule.book
 
 
 func _refresh() -> void:

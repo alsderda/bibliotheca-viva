@@ -4,7 +4,7 @@ extends Page
 
 var _views: Array[Control] = []
 var _query: LineEdit
-var _source_pick: OptionButton
+var _source_pick: Picker
 var _source_keys: Array = []
 var _results: VBoxContainer
 var _search_status: VBoxContainer
@@ -79,8 +79,9 @@ func _build_search() -> Control:
 	icon.position = Vector2(12, 13)
 	_query.add_child(icon)
 	bar.add_child(_query)
-	_source_pick = OptionButton.new()
-	_source_pick.custom_minimum_size = Vector2(200, 44)
+	_source_pick = Picker.new()
+	_source_pick.width_range.x = 200
+	_source_pick.custom_minimum_size.y = 44
 	_source_pick.focus_mode = Control.FOCUS_NONE
 	bar.add_child(_source_pick)
 	var go := UI.button("Search", "", "PrimaryButton", search)
@@ -96,7 +97,7 @@ func _build_search() -> Control:
 
 
 func _fill_sources() -> void:
-	var selected: String = _source_keys[_source_pick.selected] if _source_pick.selected >= 0 and _source_pick.selected < _source_keys.size() else ""
+	var selected: String = _source_keys[_source_pick.get_selected()] if _source_pick.get_selected() >= 0 and _source_pick.get_selected() < _source_keys.size() else ""
 	var choices: Array = await Sources.search_choices()
 	_source_pick.clear()
 	_source_keys.clear()
@@ -129,7 +130,7 @@ func search(text := "") -> void:
 	UI.clear(_results)
 	UI.clear(_search_status)
 	_search_status.add_child(UI.label("Searching…", "Muted"))
-	var key: String = _source_keys[_source_pick.selected] if _source_pick.selected >= 0 and _source_pick.selected < _source_keys.size() else ""
+	var key: String = _source_keys[_source_pick.get_selected()] if _source_pick.get_selected() >= 0 and _source_pick.get_selected() < _source_keys.size() else ""
 	if key == "":
 		_busy = false
 		UI.clear(_search_status)

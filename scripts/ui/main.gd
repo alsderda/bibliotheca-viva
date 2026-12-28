@@ -36,7 +36,9 @@ var _icon_generation := 0  # pause/resume count; a resume redraws icons only if 
 
 func _ready() -> void:
 	get_tree().quit_on_go_back = false  # Android back: handled in _notification
-	get_tree().node_added.connect(_on_node_added)
+	var gate := TouchGate.new()
+	add_child(gate)
+	get_tree().node_added.connect(gate.watch)
 	_apply_scale()
 	theme = UiTheme.build()
 	var bg := Panel.new()
@@ -166,36 +168,6 @@ func _ready() -> void:
 		add_child(load("res://scripts/dev/plugintest.gd").new())
 	if Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--synctest=")):
 		add_child(load("res://scripts/dev/synctest.gd").new())
-
-
-# A ScrollContainer only drag-scrolls on touch when the touch reaches it, but
-# buttons, panels and cards stop it first. Let those pass the touch up to the
-# scroll instead; buttons cancel their press once the scroll starts. Text
-# fields, sliders and selectable text keep their own drags.
-func _on_node_added(node: Node) -> void:
-	if node is Control:
-		_let_scroll_through.call_deferred(node)  # after the builder has set it up
-
-
-func _let_scroll_through(node) -> void:  # untyped: the node may be freed by now
-	if not is_instance_valid(node):
-		return
-	var c := node as Control
-	if c.mouse_filter != Control.MOUSE_FILTER_STOP:
-		return
-	if c is ScrollContainer or c is LineEdit or c is TextEdit or c is Slider:
-		return
-	if c is RichTextLabel and (c as RichTextLabel).selection_enabled:
-		return
-	var p := c.get_parent()
-	while p and not p is ScrollContainer:
-		p = p.get_parent()
-	if not p:
-		return
-	c.mouse_filter = Control.MOUSE_FILTER_PASS
-	if c is BaseButton:
-		# Option/menu buttons open on press, which would fire on every swipe.
-		(c as BaseButton).action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 
 
 # Godot types through a hidden Android text box. Sometimes that box keeps

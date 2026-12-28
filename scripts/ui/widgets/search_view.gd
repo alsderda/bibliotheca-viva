@@ -201,31 +201,15 @@ func _chapter_header(book: Dictionary, index: int, hits: int) -> Control:
 
 
 func _result_row(index: int, paragraph: int, span: Vector2i, text: String, color: String) -> Control:
-	var pad := Vector4(14, 10, 14, 10)
-	var normal := UiTheme.box(Color.TRANSPARENT, 8, Color.TRANSPARENT, 0, pad)
-	var hover := UiTheme.box(UiTheme.SURFACE_2, 8, Color.TRANSPARENT, 0, pad)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", normal)
-	panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	panel.tooltip_text = "Open chapter %d here" % (index + 1)
 	var rt := RichTextLabel.new()
 	rt.bbcode_enabled = true
 	rt.fit_content = true
 	rt.scroll_active = false
-	rt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rt.add_theme_color_override("default_color", UiTheme.MUTED)
 	rt.text = BookSearch.snippet(text, span, color)
-	panel.add_child(rt)
-	panel.mouse_entered.connect(func(): panel.add_theme_stylebox_override("panel", hover))
-	panel.mouse_exited.connect(func(): panel.add_theme_stylebox_override("panel", normal))
 	var matched := text.substr(span.x, span.y - span.x)
-	panel.gui_input.connect(func(e: InputEvent):
-		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
-			reader.show_match(index, paragraph, span.x, matched)
-		elif e is InputEventScreenTouch and not e.pressed:
-			reader.show_match(index, paragraph, span.x, matched))
-	return panel
+	return UI.tap_row(rt, "Open chapter %d here" % (index + 1), func(): reader.show_match(index, paragraph, span.x, matched))
 
 
 # --- helpers -----------------------------------------------------------------
