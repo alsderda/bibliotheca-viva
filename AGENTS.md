@@ -7,6 +7,9 @@
   (`-- --profile=<name>`), never the user's default data.
 - **No site code in the core:** support for a site always goes into a plugin repository (see PLUGINS.md), never into
   this repo.
+- **Taps in lists:** `scripts/ui/touch_gate.gd` alone decides whether a touch is a tap or a drag. Make anything tappable
+  a Button (`UI.tap_row`, `Picker`, `Popover.show_list`); never pick in `gui_input`, and never use OptionButton,
+  MenuButton or ItemList. The self-test fails otherwise. Add a new kind of list to `scripts/dev/checks/touch_checks.gd`.
 - **Version:** don't change the version in pull requests. After each merge that changes the app, a workflow raises
   the patch number on `main` (see "Versions" in docs/DEVELOPMENT.md). Only a minor or major release sets it by hand.
 - **PR titles:** conventional commit titles in plain language, e.g.

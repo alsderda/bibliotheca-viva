@@ -26,7 +26,7 @@ func _ready() -> void:
 	await _search_box()
 	await _fetch_manager()
 	await _pacing()
-	for area in ["storage", "sync", "plugin_data", "update_check", "reader", "book_groups"]:
+	for area in ["storage", "sync", "plugin_data", "update_check", "reader", "book_groups", "touch"]:
 		await load("res://scripts/dev/checks/%s_checks.gd" % area).new().run(self)
 	print("SELFTEST ", "PASSED" if failures == 0 else "FAILED (%d)" % failures)
 	get_tree().quit(failures)
@@ -1078,8 +1078,4 @@ func _picker() -> void:
 	p.item_selected.connect(func(i): fired.append(i))
 	p.select(0)
 	check("picker select stays silent", [fired, p.get_selected()], [[], 0])
-	check("tap without moving", Picker.is_tap(Vector2.ZERO, Vector2.ZERO, 0, 0), true)
-	check("tap within slop", Picker.is_tap(Vector2.ZERO, Vector2(5, 0), 0, 0), true)
-	check("move past slop is no tap", Picker.is_tap(Vector2.ZERO, Vector2(30, 0), 0, 0), false)
-	check("scroll moved is no tap", Picker.is_tap(Vector2.ZERO, Vector2.ZERO, 0, 40), false)
 	p.free()

@@ -102,6 +102,26 @@ static func chip(text: String, color := UiTheme.MUTED) -> PanelContainer:
 	return p
 
 
+## A row that is one big button around [param content], whose height it follows.
+static func tap_row(content: Control, tooltip: String, on_tap: Callable, pad := Vector4(14, 10, 14, 10)) -> PanelContainer:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.tooltip_text = tooltip
+	b.add_theme_stylebox_override("normal", UiTheme.box(Color.TRANSPARENT, 8))
+	b.add_theme_stylebox_override("hover", UiTheme.box(UiTheme.SURFACE_2, 8))
+	b.add_theme_stylebox_override("pressed", UiTheme.box(UiTheme.SURFACE_3, 8))
+	b.pressed.connect(on_tap)
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var inner := margin(content, int(pad.x), int(pad.y), int(pad.z), int(pad.w))
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var row := PanelContainer.new()
+	row.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	row.add_child(b)
+	row.add_child(inner)
+	return row
+
+
 static func scroll(child: Control) -> ScrollContainer:
 	var s := ScrollContainer.new()
 	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED

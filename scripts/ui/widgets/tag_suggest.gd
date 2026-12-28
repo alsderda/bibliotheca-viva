@@ -97,14 +97,7 @@ func refresh() -> void:
 		var hint := "Add:" if typed == "" else ("Matches:" if OS.has_feature("mobile") else "Tab to complete:")
 		add_child(UI.label(hint, "Small"))
 		for tag in _matches:
-			var chip := UI.button(str(tag), "plus", "ChipButton", func(): _complete(str(tag)), UiTheme.MUTED)
-			# Fired on press so a click still lands when it moves focus: a
-			# focus change rebuilds some owners (the Tags tab) under the mouse.
-			# Set twice: the app's scroll helper turns buttons under a scroll
-			# back to release mode a frame later, which would lose the click.
-			chip.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-			add_child(chip)
-			chip.set_deferred("action_mode", BaseButton.ACTION_MODE_BUTTON_PRESS)
+			add_child(UI.button(str(tag), "plus", "ChipButton", func(): _complete(str(tag)), UiTheme.MUTED))
 	visible = not _matches.is_empty()
 	refreshed.emit()
 
@@ -152,8 +145,7 @@ func _on_focus_exited() -> void:
 	refresh()
 
 
-## Deferred so a chip press (fired on press) still lands first when the click
-## moved focus; skipped when focus already came back (a completion grabs it).
+## Deferred, and skipped when focus already came back (a completion grabs it).
 func _hide_soon() -> void:
 	if is_instance_valid(_edit) and _edit.has_focus():
 		return

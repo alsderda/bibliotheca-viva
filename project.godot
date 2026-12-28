@@ -60,6 +60,7 @@ enabled=PackedStringArray("res://addons/android_keystore/plugin.cfg", "res://add
 [gui]
 
 common/drop_mouse_on_gui_input_disabled=true
+common/default_scroll_deadzone=8
 
 [input_devices]
 

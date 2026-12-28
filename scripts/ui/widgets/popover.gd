@@ -8,6 +8,7 @@ var card: PanelContainer
 var _anchor: Control
 var _above := false
 var _left := false
+var _show_first: Control    # scrolled into view when a tall list opens
 
 
 ## [param left] puts the card beside the anchor, to its left, where there's room,
@@ -25,6 +26,31 @@ static func show_for(anchor: Control, content: Control, above := false, left := 
 	p.add_child(p.card)
 	p._place.call_deferred()
 	return p
+
+
+## A list of choices to tap. Each item is {text, icon?, selected?, disabled?};
+## [param on_pick] gets the picked item's index, after the list has closed.
+static func show_list(anchor: Control, items: Array, on_pick: Callable) -> Popover:
+	var list := UI.vbox(2)
+	var pop := show_for(anchor, list)
+	var cap := maxf(64.0, anchor.get_viewport_rect().size.x * 0.9 - 48.0)
+	for i in items.size():
+		var item: Dictionary = items[i]
+		var b := UI.button(str(item.text), str(item.get("icon", "")), "GhostButton", func():
+			pop.close()
+			on_pick.call(i))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.disabled = item.get("disabled", false)
+		if item.has("selected"):
+			b.icon = Icons.get_icon("check", UiTheme.ACCENT if item.selected else Color.TRANSPARENT, 18)
+			if item.selected:
+				b.add_theme_color_override("font_color", UiTheme.ACCENT)
+				pop._show_first = b
+		list.add_child(b)
+		b.custom_minimum_size = Vector2(minf(b.get_combined_minimum_size().x, cap), 40)
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b.clip_text = true
+	return pop
 
 
 func _ready() -> void:
@@ -63,6 +89,11 @@ func _fit_height(h: float) -> void:
 	scroll.add_child(content)
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_child(scroll)
+	if _show_first:
+		await get_tree().process_frame  # the rows have no positions yet
+		await get_tree().process_frame
+		if is_instance_valid(scroll):
+			scroll.ensure_control_visible(_show_first)
 
 
 ## The point on the card's right edge, at the anchor's height. Drawn by the

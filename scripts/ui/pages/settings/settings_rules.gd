@@ -16,14 +16,11 @@ func build() -> void:
 	actions.add_theme_constant_override("h_separation", 8)
 	actions.add_theme_constant_override("v_separation", 8)
 	actions.add_child(UI.button("New rule", "plus", "PrimaryButton", func(): RuleEditor.open(page.main, {})))
-	var examples := MenuButton.new()
-	examples.text = "Add example"
-	examples.icon = Icons.get_icon("sparkle", UiTheme.TEXT, 18)
-	examples.flat = false
-	examples.focus_mode = Control.FOCUS_NONE
-	for i in TextRules.EXAMPLES.size():
-		examples.get_popup().add_item(TextRules.EXAMPLES[i].name, i)
-	examples.get_popup().id_pressed.connect(func(i): TextRules.add_rule(TextRules.new_rule(TextRules.EXAMPLES[i])); page.main.toast("Added “%s”" % TextRules.EXAMPLES[i].name, "ok"))
+	var examples := UI.button("Add example", "sparkle")
+	examples.pressed.connect(func():
+		Popover.show_list(examples, TextRules.EXAMPLES.map(func(r): return {"text": r.name}), func(i: int):
+			TextRules.add_rule(TextRules.new_rule(TextRules.EXAMPLES[i]))
+			page.main.toast("Added “%s”" % TextRules.EXAMPLES[i].name, "ok")))
 	actions.add_child(examples)
 	actions.add_child(UI.button("Copy all", "copy", "", func(): DisplayServer.clipboard_set(TextRules.export_json()); page.main.toast("Rules copied to the clipboard as JSON", "ok")))
 	actions.add_child(UI.button("Paste rules", "clipboard", "", func():
