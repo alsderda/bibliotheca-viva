@@ -75,21 +75,16 @@ jobs:
       - name: Import project
         run: timeout 300 ~/godot/godot --headless --path . --import
 
-      - name: Start WebDAV server
-        run: |
-          pip install wsgidav cheroot
-          mkdir -p /tmp/dav
-          wsgidav --host 127.0.0.1 --port 8089 --root /tmp/dav --auth anonymous &
-          for i in $(seq 1 15); do
-            curl -m 2 -s -o /dev/null http://127.0.0.1:8089/ && break
-            sleep 2
-          done
-          curl -m 2 -s -o /dev/null http://127.0.0.1:8089/
+      - name: Start disposable WebDAV server
+        id: dav
+        uses: blood-labs/setup-blood-dav@679af1770899fdbd85b143e28bbdd443ec05e45f # v1.0.0
 
       # The script wipes its own synctest_a/synctest_b profiles first, and only
       # passes if it printed ALL SYNC TESTS PASSED (it exits non-zero otherwise).
       - name: Run sync test
+        env:
+          DAV_URL: ${{ steps.dav.outputs.url }}
         run: |
           set -o pipefail
-          GODOT=~/godot/godot timeout 900 scripts/dev/synctest.sh http://127.0.0.1:8089/ 2>&1 | tee synctest.log
+          GODOT=~/godot/godot timeout 900 scripts/dev/synctest.sh "$DAV_URL" 2>&1 | tee synctest.log
           grep -q "^ALL SYNC TESTS PASSED" synctest.log
